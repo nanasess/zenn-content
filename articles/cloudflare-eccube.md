@@ -7,7 +7,7 @@ published: true
 ---
 
 :::message
-**2026年12月に最新情報へ更新しました。** Cloudflare のダッシュボードの画面構成・料金・AI クローラーへの対応などを反映し、Cloudflare Tunnel、AI クローラー/エージェントの扱い、Claude Code や Codex に設定を任せる方法、SSH/FTP ユーザーと Web サーバーの権限の分離の節を追加しています。スクリーンショットは2023年当時のものです。
+**2026年12月に最新情報へ更新しました。** Cloudflare のダッシュボードの画面構成・料金・AI クローラーへの対応などを反映し、Cloudflare Tunnel、AI クローラー/エージェントの扱い、Claude Code や Codex に設定を任せる方法、SSH/FTP ユーザーと Web サーバーの権限の分離の節を追加しています。既存のスクリーンショットは2023年当時のものです。
 更新部分は Claude Code で執筆しています。
 :::
 
@@ -415,6 +415,37 @@ Claude Code や Codex に依頼するときも「API トークンは `op run --e
 
 また、本番のショップに反映する前に **`terraform plan` の結果を人間が確認し、承認してから `apply` する** 運用にしましょう。
 設定を誤ると、正常なお客様のアクセスまで止めてしまう可能性があります。
+
+#### Cloudflare 公式の MCP サーバーを使う (ChatGPT からも利用可能)
+
+Cloudflare は、AI エージェントから Cloudflare を操作するための [公式の MCP サーバー](https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/)(`https://mcp.cloudflare.com/mcp`)を提供しています。
+DNS・WAF・Zero Trust など、2,500 以上の Cloudflare API を自然言語で扱えます。
+Terraform を用意しなくても「この記事の推奨設定と今の設定を比べて」といった依頼ができます。
+
+| クライアント | 導入方法 |
+|--------------|----------|
+| Claude Code | `/plugin marketplace add cloudflare/skills` → `/plugin install cloudflare@cloudflare` ([手順](https://developers.cloudflare.com/agent-setup/claude-code/)) |
+| Codex | `codex mcp add cloudflare --url https://mcp.cloudflare.com/mcp` ([手順](https://developers.cloudflare.com/agent-setup/codex/)) |
+| ChatGPT | プラグイン → + → カスタム MCP サーバーを追加 で上記 URL を登録(書き込みまで使えるのは Business / Enterprise / Edu プラン。Pro プランは読み取りのみ) |
+
+初めて接続するときに Cloudflare の認可画面が表示され、AI に与える権限(スコープ)を選べます。
+
+![](/images/cloudflare-eccube/mcp_oauth_scopes.png)
+*ChatGPT(Business プラン)から接続したときの認可画面*
+
+- **Minimal**: 最小限の権限
+- **Read only**: 設定の読み取りのみ
+- **Full access**: 設定の変更を含むすべての権限
+
+**普段は Read only で接続するのがおすすめです。** 設定の確認や、推奨設定との比較であれば読み取りだけで十分です。
+Advanced から権限をさらに細かく絞ることもでき、対応しているクライアントでは、必要になったときに追加の権限を求められます。
+
+:::message alert
+**MCP 経由の変更は、その場で本番に反映されます。**
+Terraform の `plan` のように、反映前に差分を確認する仕組みはありません。会話の中で AI が判断した変更が、そのままショップに適用されます。
+**調査や確認は MCP(Read only)で、本番の変更は Terraform で差分を確認してから** という使い分けをおすすめします。
+MCP で変更する場合も、書き込みの前に必ず確認を求める設定にしておきましょう。
+:::
 
 ## Cloudflare と併せて推奨する措置: SSH/FTP ユーザーと Web サーバーの権限を分離する
 
