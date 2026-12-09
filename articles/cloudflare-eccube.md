@@ -7,7 +7,7 @@ published: true
 ---
 
 :::message
-**2026年12月に最新情報へ更新しました。** Cloudflare のダッシュボードの画面構成・料金・AI クローラーへの対応などを反映し、Cloudflare Tunnel、AI クローラー/エージェントの扱い、EC-CUBE3系/4系の `/_fragment` の遮断、Claude Code や Codex に設定を任せる方法、SSH/FTP ユーザーと Web サーバーの権限の分離の節を追加しています。既存のスクリーンショットは2023年当時のものです。
+**2026年12月に最新情報へ更新しました。** Cloudflare のダッシュボードの画面構成・料金・AI クローラーへの対応などを反映し、Cloudflare Tunnel、AI クローラー/エージェントの扱い、EC-CUBE3系/4系の `/_fragment` と `index_dev.php` の遮断、Claude Code や Codex に設定を任せる方法、SSH/FTP ユーザーと Web サーバーの権限の分離の節を追加しています。既存のスクリーンショットは2023年当時のものです。
 更新部分は Claude Code で執筆しています。
 :::
 
@@ -353,35 +353,24 @@ EC-CUBEにおけるクレジットカード漏洩事故の多くは、管理画�
 [2021年に発生した深刻な脆弱性](https://www.ec-cube.net/info/weakness/weakness.php?id=77)も、管理画面にWAFを設定していればブロックすることができました。
 最近は、管理画面URLを変更したり、IP制限をかけても、それを乗り越えて攻撃されますからね。**WAFは重要**です。
 
-### (Freeプラン) EC-CUBE3系, 4系の `/_fragment` を塞ぐ
+### (Freeプラン) EC-CUBE3系, 4系の `/_fragment` と `index_dev.php` を塞ぐ
 
 2026年12月時点で、EC-CUBE3系/4系の `/_fragment` を狙ったスキャンが増えています。
 
-`/_fragment` は、EC-CUBE3系/4系が使っているフレームワーク(3系は Silex、4系は Symfony)の内部用のパスです。ページの一部を別のリクエストで描画するための仕組みで、URL に付いた署名が正しければ、外部から任意のコントローラーを呼び出せてしまいます。
-署名の鍵が漏れたり推測されたりすると、**外部から任意のコードを実行される**恐れがあります。
-
-- **EC-CUBE4系**: 鍵は `.env` の `ECCUBE_AUTH_MAGIC` です。`.env` やバックアップファイルの公開、Git リポジトリの流出などで漏れると悪用されます。
-- **EC-CUBE3系**: Silex の既定値のまま、鍵がインストール先のディレクトリのパスから作られます(`md5(__DIR__)`)。EC-CUBE3系はこの値を変更していないため、インストール先のパスを推測されると署名を偽造できてしまいます。
-
-EC-CUBE のブロックはサーバーの内部で描画されるので、通常の運用で外部から `/_fragment` を呼ぶことはありません。鍵の管理だけに頼らず、Cloudflare で塞いでしまいましょう。
+`/_fragment` は、EC-CUBE3系/4系が使っているフレームワーク(3系は Silex、4系は Symfony)の内部用のパスです。`index_dev.php` は、EC-CUBE3系に含まれる開発用のフロントコントローラーです。
+どちらも通常の運用で外部から使うことはなく、悪用されると危険なパスです。Cloudflare でブロックしておくことをおすすめします。
 
 セキュリティ → セキュリティルールの **ルールを作成 → カスタムルール** で、「式を編集」から次の式を入力します。
 
 ```
 (lower(http.request.uri.path) contains "/_fragment")
+or (lower(http.request.uri.path) contains "index_dev.php")
 ```
 
-- ルール名: /_fragment をブロック (など任意のルール名)
+- ルール名: /_fragment と index_dev.php をブロック (など任意のルール名)
 - アクションを選択する: ブロック
 
 `/index.php/_fragment` のようにフロントコントローラーを経由した形や、EC-CUBE をサブディレクトリ(`/shop/_fragment` など)に置いている場合でも届くので、「等しい」ではなく「含む」で指定します。
-
-EC-CUBE3系で、開発用のフロントコントローラー `index_dev.php` が公開ディレクトリに残っている場合は、あわせてブロックしておきましょう。
-
-```
-(lower(http.request.uri.path) contains "/_fragment")
-or (lower(http.request.uri.path) contains "index_dev.php")
-```
 
 このルールは、Cloudflare の **URL 正規化(Normalize incoming URLs)** が有効であることを前提にしています。
 正規化が無効だと、`/%5Ffragment` のようにエンコードしたパスはルールに一致しません。しかし、Apache はデコードしてから処理するため、EC-CUBE には届いてしまいます。
