@@ -309,40 +309,12 @@ cf sql query "SELECT securityAction, COUNT(*) AS requests
 
 **調査は MCP、Workers の開発や決まった操作のスクリプト化は cf、本番の設定変更は Terraform** という使い分けがよさそうです。
 
-### WSL2 では cf の認証情報が平文のファイルに保存される
+### cf でログインするときの注意
 
-筆者の WSL2(NixOS-WSL)環境で `cf auth login` を実行すると、次の警告が表示されました。
+`cf auth login` は、権限を編集せずに許可すると、書き込みを含むすべての権限が付きます。調査だけなら、認可画面の「Edit Permissions」で **Read only** を選びましょう。
 
-```text
-▲  OS keyring storage is unavailable. OAuth credentials will be stored in a plaintext file.
-```
-
-cf は認証情報を OS のキーリング(パスワードなどを安全に保管する仕組み)に保存しようとします。キーリングが使えない環境では、`~/.config/cloudflare/config/default.json` に **平文で** 保存されます。
-WSL2 では、Linux 側でキーリングのサービスが動いていないことが多く、この状態になりがちです。
-
-`cf auth login` の認可画面では、まず許可するアカウントを選びます。「Grant access to all accounts」をオンにすると、今後追加されるアカウントも含めて、すべてのアカウントが対象になります。
-次の画面には要求される権限の一覧があり、**権限を編集せずに「Authorize」を押すと、書き込みを含む 477 の権限がまとめて許可されます**(筆者の環境では、ログイン後に「478 granted」と表示されました)。
-「**Edit Permissions**」を開くと、MCP の認可画面と同じように「**Read only**」と「Full access」を選べます。API トークンを作成・変更できる権限(Sensitive scopes)は、初期状態でオフです。
-
-筆者の環境で Read only を選んでログインし直すと、許可された権限は 231 になり、`cf auth scopes` で見るとほぼすべてが `read` / `metadata_read` でした。この状態でも、前述の `cf sql query` による集計は問題なく動きました。
-
-権限を編集しないままログインすると、書き込みまでできる認証情報が平文のファイルに残ることになります。次のような対策をおすすめします。
-
-- **`cf auth login` を使わず、権限を絞った API トークンを実行時にだけ渡す。** cf は環境変数 `CLOUDFLARE_API_TOKEN` を保存済みのログインより優先します。[EC-CUBE を Cloudflare で不正アクセスから護る](https://zenn.dev/nanasess/articles/cloudflare-eccube) で紹介した 1Password CLI を使えば、トークンをディスクに残さずに済みます。
-
-  ```bash
-  op run --env-file=.env.tpl -- cf sql query "..."
-  ```
-
-- **平文での保存を許さない。** `CLOUDFLARE_AUTH_USE_KEYRING=true` を設定すると、キーリングが使えない環境ではログインがエラーで止まり、平文のファイルは作られません。Linux では、キーリングを使うのに `secret-tool`(libsecret)が必要です。
-
-  ```text
-  ┌ Error
-  │ CLOUDFLARE_AUTH_USE_KEYRING is set but `secret-tool` is required for OS keyring storage on Linux but is not installed.
-  ```
-
-- **`cf auth login` を使う場合は、対象のアカウントを絞り、「Edit Permissions」で Read only を選ぶ。** 調査だけなら、書き込みの権限は要りません。許可した内容は、Cloudflare のダッシュボードの My Profile → Access Management → Connected Applications から確認・取り消しできます。
-- **使い終わったら `cf auth logout` でログアウトする。**
+また、筆者の WSL2 環境では OS のキーリングが使えず、認証情報が `~/.config/cloudflare/config/default.json` に平文で保存されました。
+気になる場合は、ログインせずに、権限を絞った API トークンを `op run` などで実行時だけ環境変数 `CLOUDFLARE_API_TOKEN` に渡すか、使い終わったら `cf auth logout` しておきましょう。
 
 ## 注意点
 
@@ -371,7 +343,7 @@ Claude の回答には、ゾーン ID・アカウント ID・攻撃元の IP ア
 - Claude では、コネクタディレクトリの「Cloudflare」コネクタか、カスタムコネクタで追加する。一度追加すれば Web・Desktop・モバイル、さらに Claude Code からも使える
 - ChatGPT でも、Cloudflare 公式のプラグインで同じ MCP サーバーを使える
 - 認可画面では **Read only** を選び、調査は MCP、変更は Terraform で
-- Claude Code なら cf CLI も使える。`--dry-run` で確認できるのが利点だが、セキュリティイベントの分析は MCP のほうが向いている。WSL2 では認証情報が平文で保存されるので、API トークンを実行時に渡す
+- Claude Code なら cf CLI も使える。`--dry-run` で確認できるのが利点だが、セキュリティイベントの分析は MCP のほうが向いている
 - 「どんな攻撃が来ている?」と聞くだけで、人が見落としやすい設定ミスまで見つけてくれることがある
 
 ダッシュボードを開く前に、まず Claude に聞いてみる。そんな使い方が当たり前になりそうです。
