@@ -286,7 +286,7 @@ cf cli search "list DNS records for a zone"     # やりたいことからコマ
 | 調査の自由度 | `execute` で任意の API を呼べる。GraphQL Analytics も使える | 用意されたコマンドの範囲。分析は SQL API(`cf sql query`) |
 | 変更の前の確認 | なし。呼んだ時点で本番に反映される | `--dry-run` で、送るリクエストを確認できる |
 | 安全装置 | クライアント側の確認(ツールごとの承認) | 対話できない環境では、`--force` の無い削除は中止される |
-| 権限の絞り方 | 認可画面で Read only を選べる | 権限を絞った API トークンを `CLOUDFLARE_API_TOKEN` で渡す |
+| 権限の絞り方 | 認可画面で Read only を選べる | 認可画面でアカウントと権限を個別に選ぶ。または権限を絞った API トークンを `CLOUDFLARE_API_TOKEN` で渡す |
 | 結果の扱い | 会話の中に返る | JSON で標準出力に出るので、`jq` やスクリプトで扱える |
 
 cf の `--dry-run` は便利ですが、表示されるのは「これから送るリクエスト」です。今の設定との差分ではないので、Terraform の `plan` の代わりにはなりません。
@@ -320,7 +320,9 @@ cf sql query "SELECT securityAction, COUNT(*) AS requests
 cf は認証情報を OS のキーリング(パスワードなどを安全に保管する仕組み)に保存しようとします。キーリングが使えない環境では、`~/.config/cloudflare/config/default.json` に **平文で** 保存されます。
 WSL2 では、Linux 側でキーリングのサービスが動いていないことが多く、この状態になりがちです。
 
-さらに、cf のドキュメントには、MCP の認可画面のように `cf auth login` で「Read only」を選ぶ方法が見当たりませんでした。筆者の環境では、ログインすると **478 のスコープ(書き込みを含む権限)がまとめて許可されました**(`cf auth scopes` で確認できます)。
+`cf auth login` の認可画面では、許可するアカウントを選び、「Edit Permissions」で権限を編集できます。API トークンを作成・変更できる権限(Sensitive scopes)は、初期状態ではオフになっています。
+ただし、MCP の認可画面のような「Read only」のプリセットは、最初の画面には見当たりませんでした。**権限を編集せずに「Authorize」を押すと、書き込みを含む 477 の権限がまとめて許可されます**(筆者の環境では、ログイン後に「478 granted」と表示されました。内訳は `cf auth scopes` で確認できます)。
+「Grant access to all accounts」をオンにすると、今後追加されるアカウントも含めて、すべてのアカウントが対象になります。
 つまり、書き込みまでできる認証情報が平文のファイルに残ることになります。次のような対策をおすすめします。
 
 - **`cf auth login` を使わず、権限を絞った API トークンを実行時にだけ渡す。** cf は環境変数 `CLOUDFLARE_API_TOKEN` を保存済みのログインより優先します。[EC-CUBE を Cloudflare で不正アクセスから護る](https://zenn.dev/nanasess/articles/cloudflare-eccube) で紹介した 1Password CLI を使えば、トークンをディスクに残さずに済みます。
@@ -329,7 +331,14 @@ WSL2 では、Linux 側でキーリングのサービスが動いていないこ
   op run --env-file=.env.tpl -- cf sql query "..."
   ```
 
-- **平文での保存を許さない。** `CLOUDFLARE_AUTH_USE_KEYRING=true` を設定すると、キーリングが使えない環境ではログインが失敗し、平文のファイルが作られません。
+- **平文での保存を許さない。** `CLOUDFLARE_AUTH_USE_KEYRING=true` を設定すると、キーリングが使えない環境ではログインがエラーで止まり、平文のファイルは作られません。Linux では、キーリングを使うのに `secret-tool`(libsecret)が必要です。
+
+  ```text
+  ┌ Error
+  │ CLOUDFLARE_AUTH_USE_KEYRING is set but `secret-tool` is required for OS keyring storage on Linux but is not installed.
+  ```
+
+- **`cf auth login` を使う場合は、認可画面で対象のアカウントと権限を絞る。** 調査だけなら、書き込みの権限は外しておきましょう。許可した内容は、Cloudflare のダッシュボードの My Profile → Access Management → Connected Applications から確認・取り消しできます。
 - **使い終わったら `cf auth logout` でログアウトする。**
 
 ## 注意点
