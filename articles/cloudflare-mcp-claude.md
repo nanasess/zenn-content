@@ -3,7 +3,7 @@ title: "Cloudflare 公式 MCP サーバーを Claude につないで、不正ア
 emoji: "🛡"
 type: "tech" # tech: 技術記事 / idea: アイデア
 topics: ["Cloudflare", "mcp", "claude", "security", "chatgpt"]
-published: false
+published: true
 ---
 
 :::message
