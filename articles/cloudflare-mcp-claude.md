@@ -264,6 +264,86 @@ Webhook はプログラムからのリクエストなので、チャレンジを
 
 「このルールはどの URL に反応している?」「この IP アドレスは他のゾーンにも来ている?」といった追加の質問も、そのまま会話で続けられます。
 
+## Claude Code なら cf CLI という選択肢もある
+
+Claude Code のように手元のターミナルで動く AI エージェントなら、MCP のほかに、Cloudflare 公式の CLI である [cf](https://developers.cloudflare.com/cf/) を使う方法もあります。
+cf は Cloudflare の API から生成された 2,900 以上のコマンドを持ち、DNS や WAF のルールセットの操作から Workers の開発・デプロイまでを 1 つのコマンドで扱えます。Wrangler の後継という位置付けです。
+
+```bash
+npm install --global cf
+cf auth login                                   # ブラウザで認可する
+cf cli search "list DNS records for a zone"     # やりたいことからコマンドを探す(認証不要)
+```
+
+### MCP と cf の比較
+
+実際に両方を使ってみた比較です(2026年12月、cf 1.1.0)。
+
+| | MCP(コネクタ) | cf CLI |
+|---|---|---|
+| 使える場所 | claude.ai・Claude Desktop・モバイル・Claude Code | Claude Code など、ターミナルで動くエージェントだけ |
+| 必要なもの | コネクタの追加だけ | Node.js と cf のインストール |
+| 調査の自由度 | `execute` で任意の API を呼べる。GraphQL Analytics も使える | 用意されたコマンドの範囲。分析は SQL API(`cf sql query`) |
+| 変更の前の確認 | なし。呼んだ時点で本番に反映される | `--dry-run` で、送るリクエストを確認できる |
+| 安全装置 | クライアント側の確認(ツールごとの承認) | 対話できない環境では、`--force` の無い削除は中止される |
+| 権限の絞り方 | 認可画面で Read only を選べる | 認可画面の「Edit Permissions」で Read only を選べる。権限を絞った API トークンを `CLOUDFLARE_API_TOKEN` で渡すこともできる |
+| 結果の扱い | 会話の中に返る | JSON で標準出力に出るので、`jq` やスクリプトで扱える |
+
+cf の `--dry-run` は便利ですが、表示されるのは「これから送るリクエスト」です。今の設定との差分ではないので、Terraform の `plan` の代わりにはなりません。
+
+### セキュリティイベントの分析は MCP のほうが向いている
+
+この記事の使用例を、cf で再現できるか試しました。
+cf には GraphQL Analytics を呼ぶコマンドが無く、代わりに SQL で分析データを問い合わせる `cf sql query` があります。
+
+```bash
+cf sql query "SELECT securityAction, COUNT(*) AS requests
+  FROM events.httpRequests
+  WHERE zoneTag = '<ゾーン ID>' AND timestamp >= NOW() - INTERVAL '24' HOUR
+  GROUP BY securityAction ORDER BY requests DESC LIMIT 10 FORMAT JSON"
+```
+
+`events.httpRequests` には、`securityAction`(ブロック・チャレンジなど)、`clientRequestPath`、`userAgent`、`wafAttackScore`、`botScore` などの列があり、「どのパスへのリクエストがブロックされたか」といった集計はできます。
+一方で、**どのルールが反応したか(ルール ID・ルール名)や、攻撃元の IP アドレス・国の列はありません。** 使用例の「検証用に作ったルールが Webhook を止めていた」は、ルールとパス・User-Agent を突き合わせて見つかったものなので、cf では再現できませんでした。
+また、`cf sql datasets` で使えるデータセットを一覧しても、ファイアウォールイベントのデータセットは見当たりませんでした。
+
+**調査は MCP、Workers の開発や決まった操作のスクリプト化は cf、本番の設定変更は Terraform** という使い分けがよさそうです。
+
+### WSL2 では cf の認証情報が平文のファイルに保存される
+
+筆者の WSL2(NixOS-WSL)環境で `cf auth login` を実行すると、次の警告が表示されました。
+
+```text
+▲  OS keyring storage is unavailable. OAuth credentials will be stored in a plaintext file.
+```
+
+cf は認証情報を OS のキーリング(パスワードなどを安全に保管する仕組み)に保存しようとします。キーリングが使えない環境では、`~/.config/cloudflare/config/default.json` に **平文で** 保存されます。
+WSL2 では、Linux 側でキーリングのサービスが動いていないことが多く、この状態になりがちです。
+
+`cf auth login` の認可画面では、まず許可するアカウントを選びます。「Grant access to all accounts」をオンにすると、今後追加されるアカウントも含めて、すべてのアカウントが対象になります。
+次の画面には要求される権限の一覧があり、**権限を編集せずに「Authorize」を押すと、書き込みを含む 477 の権限がまとめて許可されます**(筆者の環境では、ログイン後に「478 granted」と表示されました)。
+「**Edit Permissions**」を開くと、MCP の認可画面と同じように「**Read only**」と「Full access」を選べます。API トークンを作成・変更できる権限(Sensitive scopes)は、初期状態でオフです。
+
+筆者の環境で Read only を選んでログインし直すと、許可された権限は 231 になり、`cf auth scopes` で見るとほぼすべてが `read` / `metadata_read` でした。この状態でも、前述の `cf sql query` による集計は問題なく動きました。
+
+権限を編集しないままログインすると、書き込みまでできる認証情報が平文のファイルに残ることになります。次のような対策をおすすめします。
+
+- **`cf auth login` を使わず、権限を絞った API トークンを実行時にだけ渡す。** cf は環境変数 `CLOUDFLARE_API_TOKEN` を保存済みのログインより優先します。[EC-CUBE を Cloudflare で不正アクセスから護る](https://zenn.dev/nanasess/articles/cloudflare-eccube) で紹介した 1Password CLI を使えば、トークンをディスクに残さずに済みます。
+
+  ```bash
+  op run --env-file=.env.tpl -- cf sql query "..."
+  ```
+
+- **平文での保存を許さない。** `CLOUDFLARE_AUTH_USE_KEYRING=true` を設定すると、キーリングが使えない環境ではログインがエラーで止まり、平文のファイルは作られません。Linux では、キーリングを使うのに `secret-tool`(libsecret)が必要です。
+
+  ```text
+  ┌ Error
+  │ CLOUDFLARE_AUTH_USE_KEYRING is set but `secret-tool` is required for OS keyring storage on Linux but is not installed.
+  ```
+
+- **`cf auth login` を使う場合は、対象のアカウントを絞り、「Edit Permissions」で Read only を選ぶ。** 調査だけなら、書き込みの権限は要りません。許可した内容は、Cloudflare のダッシュボードの My Profile → Access Management → Connected Applications から確認・取り消しできます。
+- **使い終わったら `cf auth logout` でログアウトする。**
+
 ## 注意点
 
 ### MCP 経由の変更は、その場で本番に反映される
@@ -291,6 +371,7 @@ Claude の回答には、ゾーン ID・アカウント ID・攻撃元の IP ア
 - Claude では、コネクタディレクトリの「Cloudflare」コネクタか、カスタムコネクタで追加する。一度追加すれば Web・Desktop・モバイル、さらに Claude Code からも使える
 - ChatGPT でも、Cloudflare 公式のプラグインで同じ MCP サーバーを使える
 - 認可画面では **Read only** を選び、調査は MCP、変更は Terraform で
+- Claude Code なら cf CLI も使える。`--dry-run` で確認できるのが利点だが、セキュリティイベントの分析は MCP のほうが向いている。WSL2 では認証情報が平文で保存されるので、API トークンを実行時に渡す
 - 「どんな攻撃が来ている?」と聞くだけで、人が見落としやすい設定ミスまで見つけてくれることがある
 
 ダッシュボードを開く前に、まず Claude に聞いてみる。そんな使い方が当たり前になりそうです。
@@ -304,4 +385,6 @@ Claude の回答には、ゾーン ID・アカウント ID・攻撃元の IP ア
 - [Get started with custom connectors using remote MCP(Claude Help Center)](https://support.claude.com/en/articles/11175166)
 - [Add unlisted connectors(Claude Docs)](https://claude.com/docs/connectors/custom/add-unlisted)
 - [Plugins in ChatGPT(OpenAI Help Center)](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt)
+- [Cloudflare CLI (cf)(Cloudflare Docs)](https://developers.cloudflare.com/cf/)
+- [SQL API の Datasets(Cloudflare Docs)](https://developers.cloudflare.com/analytics/sql-api/datasets/)
 - [Querying Firewall Events with GraphQL(Cloudflare Docs)](https://developers.cloudflare.com/analytics/graphql-api/tutorials/querying-firewall-events/)
