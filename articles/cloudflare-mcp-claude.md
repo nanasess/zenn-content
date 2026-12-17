@@ -1,6 +1,6 @@
 ---
 title: "Cloudflare 公式 MCP サーバーを Claude につないで、不正アクセスの調査を一度の質問で済ませる"
-emoji: "🛡"
+emoji: "🧭"
 type: "tech" # tech: 技術記事 / idea: アイデア
 topics: ["Cloudflare", "mcp", "claude", "security", "chatgpt"]
 published: true
