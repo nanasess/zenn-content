@@ -116,7 +116,9 @@ or (http.request.uri.path contains "/forgot/" or ends_with(http.request.uri.path
 パスを「`/shopping/` を含む、または `/shopping` で終わる」の形で指定しているのは、次のすり抜けや巻き込みを防ぐためです。
 
 - 「`/shopping` を含む」だけでは、`/shopping.php` のように名前が `/shopping` で始まる別のページまで対象になります。
-- 「`/shopping/` で始まる」(`starts_with`)では、EC-CUBE3系/4系の `/index.php/shopping/` のようにフロントコントローラーを経由した URL や、`//shopping/` のようにスラッシュを重ねた URL ですり抜けられます(Cloudflare の URL 正規化は `//` をまとめません)。EC-CUBE4系の `/shopping` のように、末尾にスラッシュの無い URL も取りこぼします。
+- 「`/shopping/` で始まる」(`starts_with`)では、EC-CUBE3系/4系の `/index.php/shopping/` のようにフロントコントローラーを経由した URL ですり抜けられます。EC-CUBE4系の `/shopping` のように、末尾にスラッシュの無い URL も取りこぼします。
+
+`//shopping/` のようにスラッシュを重ねた URL は、Cloudflare の URL 正規化(後述)で `/shopping/` にまとめられてから評価されます。正規化の設定によってまとめられない場合も、「含む」で指定しているので一致します。
 
 この形なら、EC-CUBE を `/shop/` などのサブディレクトリに置いている場合もそのまま使えます。正規表現(`matches`)は Business プラン以上でしか使えないため、`contains` と `ends_with()` を組み合わせています。
 
@@ -431,7 +433,8 @@ or (lower(http.request.uri.path) contains "index_dev.php")
 
 このルールは、Cloudflare の **URL 正規化(Normalize incoming URLs)** が有効であることを前提にしています。
 正規化が無効だと、`/%5Ffragment` のようにエンコードしたパスはルールに一致しません。しかし、Apache はデコードしてから処理するため、EC-CUBE には届いてしまいます。
-ダッシュボードの **ルール** のメニューにある URL 正規化の設定で、「受信 URL を正規化」が有効になっていることを確認してください(既定は有効です)。
+ダッシュボードの **ルール** のメニューにある URL 正規化の設定で、「受信 URL を正規化」が有効になっていること、正規化の種類が「Cloudflare」になっていることを確認してください(どちらも既定の設定です)。
+「Cloudflare」の種類では、`//` を `/` にまとめ、`\` を `/` に変えてから正規化します。もう一方の「RFC 3986」では `//` がまとめられないため、「で始まる」や「等しい」で指定したルールは、`//shopping/` のようにスラッシュを重ねた URL ですり抜けられます。
 無効になっていた場合は、有効にすると既存のルールの照合結果が変わることがあります。`//` や `../` を含むパスを条件にしたルールがないかを先に確認してから、有効にしましょう。
 
 設定後、`https://<ショップのドメイン>/_fragment` と `https://<ショップのドメイン>/%5Ffragment` にアクセスして、どちらも Cloudflare のブロック画面(403)が表示されることを確認してください。
