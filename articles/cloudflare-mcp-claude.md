@@ -140,9 +140,15 @@ Claude のコネクタ(リモート MCP)は、**手元の PC ではなく Anthro
 一方、Claude Desktop の `claude_desktop_config.json` に `mcp-remote` などで MCP サーバーを書く方式は、手元の PC から接続するローカルの設定です。その PC の Claude Desktop からしか使えません。
 統合版のようにインターネットに公開されたリモート MCP サーバーなら、コネクタとして追加する方が手軽です。
 
-### 参考: Claude Code の場合
+### Claude Code でもそのまま使える
 
-Claude Code では、Cloudflare の [手順](https://developers.cloudflare.com/agent-setup/claude-code/) どおりプラグインを入れると、MCP サーバーと Cloudflare の Skills がまとめて登録されます。
+claude.ai のアカウント(Pro / Max / Team など)でログインしている Claude Code には、**claude.ai で追加したコネクタが自動で読み込まれます**([Claude Code のドキュメント](https://code.claude.com/docs/en/mcp))。
+claude.ai で Cloudflare コネクタを追加して認可しておけば、Claude Code 側で設定しなくても同じツールを使えます。接続の状態は、Claude Code の中で `/mcp` を実行すると確認できます。
+
+この記事も、claude.ai で追加した Cloudflare コネクタを Claude Code から使って下調べをしています。
+
+ただし、API キー(`ANTHROPIC_API_KEY`)や、Amazon Bedrock などのクラウドプロバイダー経由で Claude Code を使っている場合は、claude.ai のコネクタは読み込まれません。
+その場合や、Cloudflare の Skills もまとめて入れたい場合は、Cloudflare の [手順](https://developers.cloudflare.com/agent-setup/claude-code/) どおりプラグインを入れます。
 
 ```text
 /plugin marketplace add cloudflare/skills
@@ -154,6 +160,8 @@ MCP サーバーだけを登録する場合は次のとおりです。
 ```bash
 claude mcp add --transport http cloudflare https://mcp.cloudflare.com/mcp
 ```
+
+claude.ai のコネクタを Claude Code では使いたくない場合は、`ENABLE_CLAUDEAI_MCP_SERVERS=false claude` のように起動するか、設定ファイルで `"disableClaudeAiConnectors": true` にします。
 
 ### ChatGPT でも Cloudflare 公式プラグインで同じことができる
 
@@ -280,7 +288,7 @@ Claude の回答には、ゾーン ID・アカウント ID・攻撃元の IP ア
 ## まとめ
 
 - Cloudflare の MCP サーバーは、**統合版の `https://mcp.cloudflare.com/mcp` だけで十分**。製品ごとのサーバーの多くは非推奨になった
-- Claude では、コネクタディレクトリの「Cloudflare」コネクタか、カスタムコネクタで追加する。一度追加すれば Web・Desktop・モバイルのどこからでも使える
+- Claude では、コネクタディレクトリの「Cloudflare」コネクタか、カスタムコネクタで追加する。一度追加すれば Web・Desktop・モバイル、さらに Claude Code からも使える
 - ChatGPT でも、Cloudflare 公式のプラグインで同じ MCP サーバーを使える
 - 認可画面では **Read only** を選び、調査は MCP、変更は Terraform で
 - 「どんな攻撃が来ている?」と聞くだけで、人が見落としやすい設定ミスまで見つけてくれることがある
