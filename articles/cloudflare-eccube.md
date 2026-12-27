@@ -75,6 +75,9 @@ Published application の追加設定(Additional application settings)の TLS �
 - **Origin Server Name** にショップのホスト名(`example.com` など)を設定する。オリジンに正規の証明書がある場合はこちらです。Apache / nginx が SNI でバーチャルホストを選べるようにもなります。
 - オリジンの証明書が自己署名の場合は、**Origin Server Name** に加えて **No TLS Verify** を ON にする。`cloudflared` とオリジンは同じサーバー内でつながるので、証明書を検証しなくても通信が外に出ることはありません。
 
+あわせて、SSL/TLS → エッジ証明書(Edge Certificates)の **常に HTTPS を使用(Always Use HTTPS)** を ON にしてください。
+転送先を `https://localhost:443` にすると、`http://` でのアクセスも Tunnel を通って 443 番ポートに届きます。Apache / nginx の 80 番ポート側に書いた https へのリダイレクトは通らないため、ON にしないと `http://` のままページが表示されてしまいます。
+
 :::message alert
 **Cloudflare Tunnel は共有レンタルサーバーでは使えません。**
 `cloudflared` を常駐させたり、ファイアウォールで 80/443 番ポートを閉じたりするには、サーバーの管理者権限が必要です。
@@ -99,19 +102,31 @@ Cloudflare を使用すれば、ノーコードで reCAPTCHA に相当する bot
 「式を編集」から、次の式を直接入力します。
 
 ```
-(http.request.uri.path contains "/shopping/" or ends_with(http.request.uri.path, "/shopping"))
-or (http.request.uri.path contains "/mypage/" or ends_with(http.request.uri.path, "/mypage"))
-or (http.request.uri.path contains "/forgot/" or ends_with(http.request.uri.path, "/forgot"))
+(
+  (http.request.uri.path contains "/shopping/" or ends_with(http.request.uri.path, "/shopping"))
+  or (http.request.uri.path contains "/mypage/" or ends_with(http.request.uri.path, "/mypage"))
+  or (http.request.uri.path contains "/entry/" or ends_with(http.request.uri.path, "/entry"))
+  or (http.request.uri.path contains "/forgot/" or ends_with(http.request.uri.path, "/forgot"))
+  or (http.request.uri.path contains "/contact/" or ends_with(http.request.uri.path, "/contact"))
+  or (http.request.uri.path contains "/products/review")
+  or (http.request.uri.path contains "/product_review/")
+)
+and not (
+  (starts_with(http.request.uri.path, "/user_data/") or starts_with(http.request.uri.path, "/upload/") or starts_with(http.request.uri.path, "/html/"))
+  and http.request.uri.path.extension in {"gif" "jpg" "jpeg" "png" "webp" "avif" "svg" "ico" "css" "js" "map" "woff" "woff2" "ttf" "pdf"}
+  and not http.request.uri.path contains ".php"
+)
 ```
 
 ![](/images/cloudflare-eccube/managed_challange.png)
 *画像は2023年当時の設定です。現在は上記の式をおすすめします。*
 
-- ルール名: 購入/マイページ マネージドチャレンジ (など任意のルール名)
+- ルール名: 購入/会員/お問い合わせ マネージドチャレンジ (など任意のルール名)
 - アクションを選択する: マネージドチャレンジ
 
-この設定をすることで、購入フローやマイページ、パスワード再発行で、 bot からのアクセスかどうかを判定する CAPTCHA が表示されます。
+この設定をすることで、購入フローやマイページ、会員登録、パスワード再発行、お問い合わせ、商品レビューの投稿で、 bot からのアクセスかどうかを判定する CAPTCHA が表示されます。
 パスワード再発行(`/forgot`)は、メールアドレスを入力するとメールが送信されるため、bot に狙われやすい画面です。大量のメールを送りつけられたり、登録済みのメールアドレスを探られたりしないよう、あわせて保護しておきましょう。
+会員登録(`/entry`)・お問い合わせ(`/contact`)・商品レビュー(EC-CUBE2系の `/products/review.php`、EC-CUBE4系の商品レビュープラグインの `/product_review/`)も、スパムの投稿に狙われやすい画面です。
 
 パスを「`/shopping/` を含む、または `/shopping` で終わる」の形で指定しているのは、次のすり抜けや巻き込みを防ぐためです。
 
@@ -120,7 +135,13 @@ or (http.request.uri.path contains "/forgot/" or ends_with(http.request.uri.path
 
 `//shopping/` のようにスラッシュを重ねた URL は、URL 正規化の種類が「Cloudflare」なら `/shopping/` にまとめられてから評価されます(後述)。まとめられない設定の場合も、「含む」で指定しているので一致します。
 
-この形なら、EC-CUBE を `/shop/` などのサブディレクトリに置いている場合もそのまま使えます。正規表現(`matches`)は Business プラン以上でしか使えないため、`contains` と `ends_with()` を組み合わせています。
+この形なら、EC-CUBE を `/shop/` などのサブディレクトリに置いている場合も一致します。正規表現(`matches`)は Business プラン以上でしか使えないため、`contains` と `ends_with()` を組み合わせています。
+
+後半の `and not (...)` は、**テーマやアップロードした画像を巻き込まない** ための除外です。
+`/shopping/` を含むという条件は、`/user_data/packages/default/img/shopping/` のような画像のディレクトリにも一致します。画像の読み込みではチャレンジの画面を表示できないため、除外しないと、チャレンジをまだ通過していないお客様に画像が表示されません。
+
+- 拡張子だけで除外しないでください。EC-CUBE2系では `/shopping/index.php/x.gif` のように、スクリプトの後ろに拡張子を付けた URL でも `index.php` が動くため、すり抜けられます。そのため、ディレクトリを絞り、`.php` を含むパスも除外の対象から外しています。
+- EC-CUBE をサブディレクトリに置いている場合は、`/shop/user_data/` のように、ディレクトリの部分を実際のパスに合わせてください。
 
 :::message
 **EC-CUBE2系では、ログインの送信先(`/frontparts/login_check.php`)にマネージドチャレンジをかけないでください。**
@@ -136,19 +157,15 @@ bot と疑わしい場合は、人間かどうかを判別するチェックボ�
 **決済代行会社からの通知が止まらないかを確認してください。**
 決済代行会社によっては、決済結果をショップのサーバーへ直接通知(結果通知プログラム、Webhook など)します。これはブラウザからのアクセスではないため、マネージドチャレンジを通過できません。
 通知先の URL が `/shopping` などの配下にある場合は、そのパスを除外してください。
-このとき、上の式の最後に `and not ...` を足すだけでは不十分です。AND は OR より先に評価されるため、除外が最後の `/forgot` の条件にしか効きません。
-次のように、全体をかっこでまとめてください。
+上の式の最後に、次の条件を追加します。
 
 ```
-(
-  (http.request.uri.path contains "/shopping/" or ends_with(http.request.uri.path, "/shopping"))
-  or (http.request.uri.path contains "/mypage/" or ends_with(http.request.uri.path, "/mypage"))
-  or (http.request.uri.path contains "/forgot/" or ends_with(http.request.uri.path, "/forgot"))
-)
-and not http.request.uri.path eq "<通知先のパス>"
+and not (http.request.uri.path eq "<通知先のパス>" and raw.http.request.uri.path eq "<通知先のパス>")
 ```
 
-決済代行会社からの通知は、ブラウザではないため、ブラウザ整合性チェック(Browser Integrity Check)でも止められることがあります。後述の「自社からのアクセスを除外する」と同じスキップのルールで、通知先のパス(`次と等しい` で完全一致)を除外し、スキップする対象に **ブラウザ整合性チェック** も含めておくと安心です。
+`http.request.uri.path` は URL 正規化をした後のパス、`raw.http.request.uri.path` は送られてきたままのパスです。正規化した後のパスだけで判定すると、`/x/..<通知先のパス>` のような別の書き方のパスまで除外されてしまうため、両方が一致したときだけ除外します。
+
+決済代行会社からの通知は、ブラウザではないため、ブラウザ整合性チェック(Browser Integrity Check)でも止められることがあります。後述の「自社からのアクセスを除外する」と同じスキップのルールで、通知先のパス(上の `and not` を除いた、かっこの中の条件)を除外し、スキップする対象に **ブラウザ整合性チェック** も含めておくと安心です。
 
 設定後は、テスト決済で受注のステータスが正しく更新されることを必ず確認しましょう。
 :::
@@ -219,11 +236,18 @@ AWS から購入フローなどへのアクセスにマネージドチャレン�
 ```
 (ip.geoip.asnum in {16509 14618})
 and (
-  http.request.uri.path contains "/shopping"
-  or http.request.uri.path contains "/mypage"
-  or http.request.uri.path contains "/entry"
-  or http.request.uri.path contains "/contact"
-  or http.request.uri.path contains "/forgot"
+  (http.request.uri.path contains "/shopping/" or ends_with(http.request.uri.path, "/shopping"))
+  or (http.request.uri.path contains "/mypage/" or ends_with(http.request.uri.path, "/mypage"))
+  or (http.request.uri.path contains "/entry/" or ends_with(http.request.uri.path, "/entry"))
+  or (http.request.uri.path contains "/forgot/" or ends_with(http.request.uri.path, "/forgot"))
+  or (http.request.uri.path contains "/contact/" or ends_with(http.request.uri.path, "/contact"))
+  or (http.request.uri.path contains "/products/review")
+  or (http.request.uri.path contains "/product_review/")
+)
+and not (
+  (starts_with(http.request.uri.path, "/user_data/") or starts_with(http.request.uri.path, "/upload/") or starts_with(http.request.uri.path, "/html/"))
+  and http.request.uri.path.extension in {"gif" "jpg" "jpeg" "png" "webp" "avif" "svg" "ico" "css" "js" "map" "woff" "woff2" "ttf" "pdf"}
+  and not http.request.uri.path contains ".php"
 )
 and not cf.client.bot
 ```
@@ -236,7 +260,7 @@ and not cf.client.bot
   | 条件 | 内容 |
   |------|------|
   | AS Num | `16509` または `14618` (AWS) |
-  | URIパス | `/shopping`、`/mypage`、`/entry`、`/contact`、`/forgot` のいずれかを含む |
+  | URIパス | 前述のマネージドチャレンジと同じ(購入・マイページ・会員登録・パスワード再発行・お問い合わせ・商品レビュー) |
   | 既知のボット (Known Bots) | 等しくない (false) |
 - アクションを選択する: マネージドチャレンジ
 
@@ -290,10 +314,20 @@ EC-CUBE4.2.1から、EC-CUBE本体にスロットリング機能が実装され�
 「式を編集」から、次の式を入力します。
 
 ```
-(http.request.uri.path contains "/shopping/" or ends_with(http.request.uri.path, "/shopping"))
-or (http.request.uri.path contains "/mypage/" or ends_with(http.request.uri.path, "/mypage"))
-or (http.request.uri.path contains "/entry/" or ends_with(http.request.uri.path, "/entry"))
-or (http.request.uri.path contains "/forgot/" or ends_with(http.request.uri.path, "/forgot"))
+(
+  (
+    (http.request.uri.path contains "/shopping/" or ends_with(http.request.uri.path, "/shopping"))
+    or (http.request.uri.path contains "/mypage/" or ends_with(http.request.uri.path, "/mypage"))
+    or (http.request.uri.path contains "/entry/" or ends_with(http.request.uri.path, "/entry"))
+    or (http.request.uri.path contains "/forgot/" or ends_with(http.request.uri.path, "/forgot"))
+    or (http.request.uri.path contains "/contact/" or ends_with(http.request.uri.path, "/contact"))
+  )
+  and not (
+    (starts_with(http.request.uri.path, "/user_data/") or starts_with(http.request.uri.path, "/upload/") or starts_with(http.request.uri.path, "/html/"))
+    and http.request.uri.path.extension in {"gif" "jpg" "jpeg" "png" "webp" "avif" "svg" "ico" "css" "js" "map" "woff" "woff2" "ttf" "pdf"}
+    and not http.request.uri.path contains ".php"
+  )
+)
 or (http.request.uri.path contains "/login_check")
 ```
 
@@ -308,7 +342,7 @@ or (http.request.uri.path contains "/login_check")
   | 30         | 1分  |
 - 次に、アクションを実行します: マネージドチャレンジ
 
-同じ IP アドレスから購入フロー・マイページ・会員登録・パスワード再発行・ログインへのリクエストが、1分間に30回を超えたらマネージドチャレンジをかける設定です。
+同じ IP アドレスから購入フロー・マイページ・会員登録・パスワード再発行・お問い合わせ・ログインへのリクエストが、1分間に30回を超えたらマネージドチャレンジをかける設定です。
 
 ログインの送信先は、EC-CUBE の版で次のように違います。**ログインの総当たりはこのレート制限で守る** ので、送信先が必ず対象に含まれるようにしてください。
 
@@ -331,13 +365,14 @@ Freeプランでもレート制限ルールを1つ作れますが、期間は10�
 
 ```
 (http.request.uri.path contains "/login_check")
-or ends_with(http.request.uri.path, "/mypage/login")
-or ends_with(http.request.uri.path, "/shopping/index.php")
+or (http.request.uri.path contains "/mypage/login")
+or (http.request.uri.path contains "/shopping/index")
 or ends_with(http.request.uri.path, "/shopping/")
 or (http.request.uri.path contains "/forgot")
 ```
 
-`/shopping/index.php` と `/shopping/` は、EC-CUBE2系の購入画面のログイン(`mode=login`)のためです。購入画面の入口なので通常の購入でも数えられますが、通常のお客様が10秒間に5回を超えて開くことはまずありません。EC-CUBE3系/4系では、この2行は不要です。
+`/shopping/index` と `/shopping/` は、EC-CUBE2系の購入画面のログイン(`mode=login`)のためです。購入画面の入口なので通常の購入でも数えられますが、通常のお客様が10秒間に5回を超えて開くことはまずありません。EC-CUBE3系/4系では、この2行は不要です。
+`/shopping/index.php` を「で終わる」(`ends_with`)で指定しないのは、`/shopping/index.php/x` のように後ろに文字を足しても同じスクリプトが動き、すり抜けられるためです。
 
 - 同じ特性を持つ場合: IP
 - レートが次の値を超えた場合: 10秒間に5リクエスト
@@ -412,24 +447,29 @@ EC-CUBEにおけるクレジットカード漏洩事故の多くは、管理画�
 [2021年に発生した深刻な脆弱性](https://www.ec-cube.net/info/weakness/weakness.php?id=77)も、管理画面にWAFを設定していればブロックすることができました。
 最近は、管理画面URLを変更したり、IP制限をかけても、それを乗り越えて攻撃されますからね。**WAFは重要**です。
 
-### (Freeプラン) EC-CUBE3系, 4系の `/_fragment` と `index_dev.php` を塞ぐ
+### (Freeプラン) 攻撃に使われるパスと、なりすましサイトの中継を塞ぐ
 
 2026年12月時点で、EC-CUBE3系/4系の `/_fragment` を狙ったスキャンが増えています。
 
 `/_fragment` は、EC-CUBE3系/4系が使っているフレームワーク(3系は Silex、4系は Symfony)の内部用のパスです。`index_dev.php` は、EC-CUBE3系に含まれる開発用のフロントコントローラーです。
 どちらも通常の運用で外部から使うことはなく、悪用されると危険なパスです。Cloudflare でブロックしておくことをおすすめします。
+この節で紹介する `\` を含むパスとなりすましサイトのブロックは、EC-CUBE2系にも有効です。EC-CUBE2系でも同じルールをそのまま使えます。
 
 セキュリティ → セキュリティルールの **ルールを作成 → カスタムルール** で、「式を編集」から次の式を入力します。
 
 ```
 (lower(http.request.uri.path) contains "/_fragment")
-or (lower(http.request.uri.path) contains "index_dev.php")
+or (lower(http.request.uri.path) contains "/index_dev")
+or (raw.http.request.uri.path contains "\\")
 ```
 
-- ルール名: /_fragment と index_dev.php をブロック (など任意のルール名)
+- ルール名: 攻撃に使われるパスをブロック (など任意のルール名)
 - アクションを選択する: ブロック
 
 `/index.php/_fragment` のようにフロントコントローラーを経由した形や、EC-CUBE をサブディレクトリ(`/shop/_fragment` など)に置いている場合でも届くので、「等しい」ではなく「含む」で指定します。
+`index_dev.php` の拡張子を省いているのは、Apache の `MultiViews` が有効なサーバーでは、`/index_dev` でも `index_dev.php` が動くためです。
+
+最後の行は、`\` (バックスラッシュ)を含むパスのブロックです。URL 正規化は `\` を `/` に変えますが、Linux の Apache は `\` をただの文字として扱います。この違いを使うと、Cloudflare には別のパスに見せかけて、ルールをすり抜けられるおそれがあります。ブラウザは `\` を `/` に変えて送るので、通常のアクセスには影響しません。
 
 このルールは、Cloudflare の **URL 正規化(Normalize incoming URLs)** が有効であることを前提にしています。
 正規化が無効だと、`/%5Ffragment` のようにエンコードしたパスはルールに一致しません。しかし、Apache はデコードしてから処理するため、EC-CUBE には届いてしまいます。
@@ -444,7 +484,24 @@ or (lower(http.request.uri.path) contains "index_dev.php")
 次の「自社からのアクセスを除外する」のスキップのルールは、それより下にあるカスタムルールをすべて飛ばします。ブロックのルールがスキップより下にあると、スキップの対象からのアクセスは素通りしてしまいます。
 :::
 
-WordPress を併用している場合は、同じブロックのルールに `(lower(http.request.uri.path) contains "xmlrpc.php")` も加えておくと、XML-RPC を使った総当たりや大量のリクエストを止められます(XML-RPC を使う連携をしていない場合)。
+WordPress を併用している場合は、同じブロックのルールに `or (lower(http.request.uri.path) contains "/xmlrpc")` も加えておくと、XML-RPC を使った総当たりや大量のリクエストを止められます(XML-RPC を使う連携をしていない場合)。
+
+#### なりすましサイトからの中継を塞ぐ
+
+ショップとよく似たドメインを取得し、Cloudflare Workers を使って **本物のショップを丸ごと中継する** なりすましサイトの手口があります。
+商品も画像も本物と同じように表示されるため、お客様が見分けるのは困難です。
+
+他のドメインの Worker からのアクセスは、上のブロックのルールに次の条件を足すと止められます。`example.com` は、Cloudflare に登録しているショップのドメイン(ゾーン名。`www` は付けない)に置き換えてください。
+
+```
+or (not cf.worker.upstream_zone in {"" "example.com"})
+```
+
+`cf.worker.upstream_zone` は、Worker からのアクセスのときに、その Worker が動いているドメインが入る項目です。Worker を経由しない通常のアクセスでは空(`""`)になるため、お客様のアクセスには影響しません([Cloudflare のドキュメント](https://developers.cloudflare.com/waf/custom-rules/use-cases/block-worker-subrequests/))。
+なりすましサイトのドメインを指定してブロックする方法では、ドメインを替えられると効かなくなるため、「自分のドメイン以外をすべて止める」形にしています。
+
+自社の別のドメインで動かしている Worker や、Workers を使う外部サービスからショップにアクセスさせている場合は、そのドメインも `{}` の中に加えてください。
+なお、この方法で止められるのは Cloudflare Workers を使った中継だけです。
 
 ### (Freeプラン) 自社からのアクセスを除外する
 
@@ -475,8 +532,8 @@ WordPress を併用している場合は、同じブロックのルールに `(l
 
 - **ユーザーエージェントだけを条件にしない。** ユーザーエージェントは攻撃者がいくらでも偽装できます。監視サービスのユーザーエージェントを名乗るだけで、WAF やレート制限を素通りされてしまいます。
 - **送信元の IP アドレスと組み合わせる。** 外形監視サービスの多くは、監視に使う IP アドレスを公開しています。ユーザーエージェントと IP アドレスの両方が一致したときだけスキップしましょう。
-- **IP アドレスで絞れない場合は、スキップする対象を最小限にする。** 誤って止められているのがボット判定だけなら、スキップするのはスーパーボットファイトモードだけにして、カスタムルール・レート制限・管理ルールはスキップしないようにします。
-- **決済代行会社からの通知は、パスを完全一致(`次と等しい`)で指定する。** 「含む」で指定すると、同じ文字列を含む別のパスまで除外されます。
+- **外形監視サービスは、IP アドレスで絞れてもボット判定だけをスキップする。** 監視に使う IP アドレスとユーザーエージェントは、多くの場合そのサービスの全利用者で共通です。攻撃者も同じサービスに登録すれば、あなたのショップの URL を監視先に設定してリクエストを送れます。スキップするのはスーパーボットファイトモードとブラウザ整合性チェックだけにして、カスタムルール・レート制限・管理ルールはスキップしないようにします。
+- **決済代行会社からの通知は、パスを完全一致で指定する。** 「含む」で指定すると、同じ文字列を含む別のパスまで除外されます。前述のとおり、`http.request.uri.path` と `raw.http.request.uri.path` の両方を `eq` で指定しましょう。
 
 :::message
 **値の前後に空白が紛れ込んでいないか確認してください。**
