@@ -315,20 +315,18 @@ EC-CUBE4.2.1から、EC-CUBE本体にスロットリング機能が実装され�
 
 ```
 (
-  (
-    (http.request.uri.path contains "/shopping/" or ends_with(http.request.uri.path, "/shopping"))
-    or (http.request.uri.path contains "/mypage/" or ends_with(http.request.uri.path, "/mypage"))
-    or (http.request.uri.path contains "/entry/" or ends_with(http.request.uri.path, "/entry"))
-    or (http.request.uri.path contains "/forgot/" or ends_with(http.request.uri.path, "/forgot"))
-    or (http.request.uri.path contains "/contact/" or ends_with(http.request.uri.path, "/contact"))
-  )
-  and not (
-    (starts_with(http.request.uri.path, "/user_data/") or starts_with(http.request.uri.path, "/upload/") or starts_with(http.request.uri.path, "/html/"))
-    and http.request.uri.path.extension in {"gif" "jpg" "jpeg" "png" "webp" "avif" "svg" "ico" "css" "js" "map" "woff" "woff2" "ttf" "pdf"}
-    and not http.request.uri.path contains ".php"
-  )
+  (http.request.uri.path contains "/shopping/" or ends_with(http.request.uri.path, "/shopping"))
+  or (http.request.uri.path contains "/mypage/" or ends_with(http.request.uri.path, "/mypage"))
+  or (http.request.uri.path contains "/entry/" or ends_with(http.request.uri.path, "/entry"))
+  or (http.request.uri.path contains "/forgot/" or ends_with(http.request.uri.path, "/forgot"))
+  or (http.request.uri.path contains "/contact/" or ends_with(http.request.uri.path, "/contact"))
+  or (http.request.uri.path contains "/login_check")
 )
-or (http.request.uri.path contains "/login_check")
+and not (
+  (starts_with(http.request.uri.path, "/user_data/") or starts_with(http.request.uri.path, "/upload/") or starts_with(http.request.uri.path, "/html/"))
+  and http.request.uri.path.extension in {"gif" "jpg" "jpeg" "png" "webp" "avif" "svg" "ico" "css" "js" "map" "woff" "woff2" "ttf" "pdf"}
+  and not http.request.uri.path contains ".php"
+)
 ```
 
 ![](/images/cloudflare-eccube/rate_limit1.png)
@@ -532,7 +530,7 @@ or (not cf.worker.upstream_zone in {"" "example.com"})
 
 - **ユーザーエージェントだけを条件にしない。** ユーザーエージェントは攻撃者がいくらでも偽装できます。監視サービスのユーザーエージェントを名乗るだけで、WAF やレート制限を素通りされてしまいます。
 - **送信元の IP アドレスと組み合わせる。** 外形監視サービスの多くは、監視に使う IP アドレスを公開しています。ユーザーエージェントと IP アドレスの両方が一致したときだけスキップしましょう。
-- **外形監視サービスは、IP アドレスで絞れてもボット判定だけをスキップする。** 監視に使う IP アドレスとユーザーエージェントは、多くの場合そのサービスの全利用者で共通です。攻撃者も同じサービスに登録すれば、あなたのショップの URL を監視先に設定してリクエストを送れます。スキップするのはスーパーボットファイトモードとブラウザ整合性チェックだけにして、カスタムルール・レート制限・管理ルールはスキップしないようにします。
+- **外形監視サービスは、IP アドレスで絞れてもボット判定だけをスキップする。** 監視に使う IP アドレスとユーザーエージェントは、多くの場合そのサービスの全利用者で共通です。攻撃者も同じサービスに登録すれば、あなたのショップの URL を監視先に設定してリクエストを送れます。スキップするのはスーパーボットファイトモードとブラウザ整合性チェックだけにして、カスタムルール・レート制限・管理ルールはスキップしないようにします。この設定では、`/shopping/` などの守っているパスを監視するとチャレンジで止まり、障害と誤って通知されます。監視先は、トップページや商品一覧など、チャレンジの対象にしていないページにしましょう。
 - **決済代行会社からの通知は、パスを完全一致で指定する。** 「含む」で指定すると、同じ文字列を含む別のパスまで除外されます。前述のとおり、`http.request.uri.path` と `raw.http.request.uri.path` の両方を `eq` で指定しましょう。
 
 :::message
